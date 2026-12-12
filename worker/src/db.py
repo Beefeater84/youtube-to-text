@@ -219,6 +219,12 @@ def find_or_create_channel(channel_name: str, youtube_channel_id: str) -> str:
     return str(rows[0]["id"])
 
 
+def get_channel_title(channel_id: str) -> str | None:
+    """Return the channel's (English) title, or None if it doesn't exist."""
+    rows = _execute("select title from public.channels where id = %s", (channel_id,))
+    return rows[0]["title"] if rows else None
+
+
 def create_sibling_transcript(
     original_job: TranscriptJob,
     *,
