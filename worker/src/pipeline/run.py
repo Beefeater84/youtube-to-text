@@ -10,6 +10,7 @@ from src.db import (
     enrich_transcript,
     find_done_transcript,
     find_or_create_channel,
+    get_channel_title,
 )
 from src.models import (
     DependencyPending,
@@ -157,11 +158,15 @@ def _run_translation_pipeline(
     en_title = en_record.get("title") or job.youtube_video_id
     channel_id = en_record.get("channel_id")
 
-    translated_title = translated_sections[0].title if translated_sections else en_title
-    lang_slug = slugify(translated_title)
+    # Page title in the target language; URL stays English-based like the
+    # original-language version ("<en-slug>-<lang>").
+    translated_title = translate_title(en_title, "en", target_lang) or en_title
+    lang_slug = f"{slugify(en_title) or job.youtube_video_id}-{target_lang}"
+    channel_name = get_channel_title(channel_id) if channel_id else ""
+
     enrich_transcript(
         job.id,
-        title=en_title,
+        title=translated_title,
         slug=lang_slug,
         thumbnail_url=en_record.get("thumbnail_url") or "",
         duration_seconds=duration,
@@ -171,8 +176,8 @@ def _run_translation_pipeline(
     logger.info("step 4/4: generating markdown for %s (%d sections)", target_lang, len(translated_sections))
     md = generate_markdown(
         video_id=job.youtube_video_id,
-        title=en_title,
-        channel_name="",
+        title=translated_title,
+        channel_name=channel_name or "",
         duration=duration,
         language=target_lang,
         sections=translated_sections,
