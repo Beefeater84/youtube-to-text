@@ -6,6 +6,7 @@ import logging
 from openai import OpenAI
 
 from src import config
+from src.db import get_openai_key
 from src.models import ProcessedSection
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,7 @@ def _call_llm(
     target_language: str,
 ) -> list[ProcessedSection]:
     """Send sections to OpenAI for translation and parse the response."""
-    client = OpenAI(api_key=config.OPENAI_API_KEY)
+    client = OpenAI(api_key=get_openai_key())
     source_name = _lang_code_to_name(source_language)
     target_name = _lang_code_to_name(target_language)
     system_prompt = _SYSTEM_PROMPT.format(source_name=source_name, target_name=target_name)
@@ -95,7 +96,7 @@ def _call_llm(
     )
 
     response = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=config.OPENAI_MODEL,
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": system_prompt},
@@ -137,12 +138,12 @@ def translate_title(
     if source_language == target_language:
         return title
 
-    client = OpenAI(api_key=config.OPENAI_API_KEY)
+    client = OpenAI(api_key=get_openai_key())
     source_name = _lang_code_to_name(source_language)
     target_name = _lang_code_to_name(target_language)
 
     response = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=config.OPENAI_MODEL,
         messages=[
             {
                 "role": "system",

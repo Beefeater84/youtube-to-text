@@ -1,0 +1,69 @@
+# YouTube to Text — everything runs locally.
+#   Start:  docker compose up -d --build
+#   Open:   http://localhost:3000   (then paste your OpenAI key on the Settings page)
+#   Stop:   docker compose down     (your transcripts are kept)
+name: youtube-to-text
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    # No ports published: the database is reachable only by the app containers.
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://app:app@db:5432/app
+      TRANSCRIPTS_DIR: /data/transcripts
+      # Optional: path inside the container to a cookies.txt exported from
+      # your browser, only needed if YouTube starts asking to "sign in".
+      YOUTUBE_COOKIES_FILE: ${YOUTUBE_COOKIES_FILE:-}
+    volumes:
+      - transcripts:/data/transcripts
+      - ./data:/app/data
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://app:app@db:5432/app
+      TRANSCRIPTS_DIR: /data/transcripts
+    volumes:
+      - transcripts:/data/transcripts:ro
+    ports:
+      # Bound to 127.0.0.1: the app has no login, so it is reachable only
+      # from this computer. Change APP_PORT in .env if 3000 is taken.
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+volumes:
+  pgdata:
+  transcripts:

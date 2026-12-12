@@ -1,68 +1,42 @@
 import { cache } from "react";
-import { createStaticClient } from "@/libs/supabase";
+import { query } from "@/libs/db";
+import { readTranscriptFile } from "@/libs/storage";
 import type { LanguageVersion, TranscriptWithChannel } from "../model/types";
+
+const TRANSCRIPT_WITH_CHANNEL_SELECT = `
+  select t.*, to_jsonb(c.*) as channels
+    from public.transcripts t
+    left join public.channels c on c.id = t.channel_id`;
 
 /** Fetches a single done transcript by slug with joined channel data. */
 export async function getTranscriptBySlug(
   slug: string,
 ): Promise<TranscriptWithChannel | null> {
-  const supabase = createStaticClient();
-
-  const { data, error } = await supabase
-    .from("transcripts")
-    .select("*, channels(*)")
-    .eq("slug", slug)
-    .eq("status", "done")
-    .single();
-
-  if (error || !data) return null;
-  return data as TranscriptWithChannel;
+  const rows = await query<TranscriptWithChannel>(
+    `${TRANSCRIPT_WITH_CHANNEL_SELECT}
+      where t.slug = $1 and t.status = 'done'`,
+    [slug],
+  );
+  return rows[0] ?? null;
 }
 
-/** Returns all done transcript slugs for SSG (generateStaticParams). */
-export async function getAllTranscriptSlugs(): Promise<string[]> {
-  const supabase = createStaticClient();
-
-  const { data, error } = await supabase
-    .from("transcripts")
-    .select("slug")
-    .eq("status", "done");
-
-  if (error || !data) return [];
-  return data.map((row) => row.slug);
-}
-
-/** Returns all {channelSlug, transcriptSlug} pairs for SSG (generateStaticParams). */
-export async function getAllTranscriptChannelSlugs(): Promise<
-  { channelSlug: string; transcriptSlug: string }[]
-> {
-  const supabase = createStaticClient();
-
-  const { data, error } = await supabase
-    .from("transcripts")
-    .select("slug, channels(slug)")
-    .eq("status", "done");
-
-  if (error || !data) return [];
-  return data
-    .filter((row) => (row.channels as { slug: string }[] | null)?.[0]?.slug)
-    .map((row) => ({
-      channelSlug: (row.channels as { slug: string }[])[0].slug,
-      transcriptSlug: row.slug,
-    }));
-}
-
-/** Downloads Markdown content from storage URL with ISR caching. */
+/** Reads the transcript Markdown from local storage (markdown_url = /files/...). */
 export async function fetchTranscriptMarkdown(
   url: string,
 ): Promise<string | null> {
-  try {
-    const res = await fetch(url, { next: { revalidate: 86400 } });
-    if (!res.ok) return null;
-    return res.text();
-  } catch {
-    return null;
-  }
+  return readTranscriptFile(url);
+}
+
+async function getLanguageVersions(videoId: string): Promise<LanguageVersion[]> {
+  const siblings = await query<LanguageVersion>(
+    `select language, slug from public.transcripts
+      where youtube_video_id = $1 and status = 'done'
+      order by language`,
+    [videoId],
+  );
+  return siblings.sort((a, b) =>
+    a.language === "en" ? -1 : b.language === "en" ? 1 : 0,
+  );
 }
 
 /**
@@ -72,66 +46,11 @@ export async function fetchTranscriptMarkdown(
  */
 export const getTranscriptPageDataByChannelAndSlug = cache(
   async (channelSlug: string, transcriptSlug: string) => {
-    const supabase = createStaticClient();
-
-    const { data, error } = await supabase
-      .from("transcripts")
-      .select("*, channels(*)")
-      .eq("slug", transcriptSlug)
-      .eq("status", "done")
-      .single();
-
-    if (error || !data) return { transcript: null, languages: [] };
-
-    const transcript = data as TranscriptWithChannel;
-
-    // Verify the transcript belongs to the expected channel (SEO isolation)
-    if (transcript.channels?.slug !== channelSlug) return { transcript: null, languages: [] };
-
-    const { data: siblings } = await supabase
-      .from("transcripts")
-      .select("language, slug")
-      .eq("youtube_video_id", transcript.youtube_video_id)
-      .eq("status", "done")
-      .order("language");
-
-    const languages: LanguageVersion[] = (siblings ?? []).sort((a, b) =>
-      a.language === "en" ? -1 : b.language === "en" ? 1 : 0,
-    );
-
+    const transcript = await getTranscriptBySlug(transcriptSlug);
+    if (!transcript || transcript.channels?.slug !== channelSlug) {
+      return { transcript: null, languages: [] as LanguageVersion[] };
+    }
+    const languages = await getLanguageVersions(transcript.youtube_video_id);
     return { transcript, languages };
   },
 );
-
-/**
- * Loads the transcript and all its language siblings.
- * Cached per-request via React `cache` so generateMetadata and the page
- * component share the result without duplicate DB calls.
- */
-export const getTranscriptPageData = cache(async (slug: string) => {
-  const supabase = createStaticClient();
-
-  const { data, error } = await supabase
-    .from("transcripts")
-    .select("*, channels(*)")
-    .eq("slug", slug)
-    .eq("status", "done")
-    .single();
-
-  if (error || !data) return { transcript: null, languages: [] };
-
-  const transcript = data as TranscriptWithChannel;
-
-  const { data: siblings } = await supabase
-    .from("transcripts")
-    .select("language, slug")
-    .eq("youtube_video_id", transcript.youtube_video_id)
-    .eq("status", "done")
-    .order("language");
-
-  const languages: LanguageVersion[] = (siblings ?? []).sort((a, b) =>
-    a.language === "en" ? -1 : b.language === "en" ? 1 : 0,
-  );
-
-  return { transcript, languages };
-});

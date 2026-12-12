@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("@/libs/supabase/server", () => ({
-  createClient: vi.fn(),
-}));
+vi.mock("@/libs/db", () => ({ query: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
-import { createClient } from "@/libs/supabase/server";
+import { query } from "@/libs/db";
 import { submitTranscriptJob } from "./submit-job";
+
+const VIDEO = "abcDEF12345";
 
 interface ExistingRecord {
   id: string;
@@ -13,187 +14,63 @@ interface ExistingRecord {
   status: string;
 }
 
-/**
- * Creates a mock Supabase client with chainable query builders.
- * Used by every test to control auth state, existing DB records,
- * and capture insert/update calls for assertions.
- */
-function setupMock({
-  user = { id: "user-1" },
-  existingRecords = [],
-  insertError = null,
-  updateError = null,
-}: {
-  user?: { id: string } | null;
-  existingRecords?: ExistingRecord[];
-  insertError?: { message: string } | null;
-  updateError?: { message: string } | null;
-} = {}) {
-  const mockInsert = vi.fn().mockResolvedValue({ error: insertError });
-
-  const mockUpdateIn = vi.fn().mockResolvedValue({ error: updateError });
-  const mockUpdateEq = vi.fn().mockReturnValue({ in: mockUpdateIn });
-  const mockUpdate = vi.fn().mockReturnValue({ eq: mockUpdateEq });
-
-  const mockSelectIn = vi.fn().mockResolvedValue({ data: existingRecords });
-  const mockSelectEq = vi.fn().mockReturnValue({ in: mockSelectIn });
-  const mockSelect = vi.fn().mockReturnValue({ eq: mockSelectEq });
-
-  const mockFrom = vi.fn().mockReturnValue({
-    select: mockSelect,
-    insert: mockInsert,
-    update: mockUpdate,
+/** First query returns existing rows; later ones (update/insert) resolve empty. */
+function setupMock(existing: ExistingRecord[] = [], failOn?: RegExp) {
+  const mocked = vi.mocked(query);
+  mocked.mockReset();
+  mocked.mockImplementation(async (sql: string) => {
+    if (failOn && failOn.test(sql)) throw new Error("db down");
+    if (/^\s*select/i.test(sql)) return existing as never[];
+    return [];
   });
-
-  const client = {
-    auth: {
-      getUser: vi.fn().mockResolvedValue({ data: { user } }),
-    },
-    from: mockFrom,
-  };
-
-  vi.mocked(createClient).mockResolvedValue(
-    client as unknown as Awaited<ReturnType<typeof createClient>>,
-  );
-
-  return {
-    client,
-    mockFrom,
-    mockSelect,
-    mockInsert,
-    mockUpdate,
-    mockUpdateEq,
-    mockUpdateIn,
-  };
+  return mocked;
 }
 
+const calls = (m: ReturnType<typeof setupMock>, re: RegExp) =>
+  m.mock.calls.filter(([sql]) => re.test(sql as string));
+
 describe("submitTranscriptJob", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  beforeEach(() => vi.clearAllMocks());
+
+  it("rejects an invalid video id", async () => {
+    const m = setupMock();
+    const res = await submitTranscriptJob("bad id!", ["en"]);
+    expect(res.success).toBe(false);
+    expect(m).not.toHaveBeenCalled();
   });
 
-  it("returns error when user is not authenticated (UC1)", async () => {
-    setupMock({ user: null });
-
-    const result = await submitTranscriptJob("abc123", ["en"]);
-
-    expect(result).toEqual({
-      success: false,
-      error: "You must be signed in.",
-    });
+  it("inserts records for all languages when video is new", async () => {
+    const m = setupMock();
+    const res = await submitTranscriptJob(VIDEO, ["en", "ru"]);
+    expect(res.success).toBe(true);
+    const inserts = calls(m, /insert into/);
+    expect(inserts.map(([, p]) => (p as unknown[])[2])).toEqual(["en", "ru"]);
+    expect((inserts[1][1] as unknown[])[1]).toBe(`${VIDEO}-ru`);
   });
 
-  it("inserts records for all languages when video is new (UC2)", async () => {
-    const { mockInsert } = setupMock({ existingRecords: [] });
-
-    const result = await submitTranscriptJob("abc123", ["en", "ru"]);
-
-    expect(result).toEqual({ success: true });
-    expect(mockInsert).toHaveBeenCalledWith([
-      expect.objectContaining({
-        youtube_video_id: "abc123",
-        language: "en",
-        status: "pending",
-      }),
-      expect.objectContaining({
-        youtube_video_id: "abc123",
-        language: "ru",
-        status: "pending",
-      }),
-    ]);
+  it("requeues failed records and inserts missing languages", async () => {
+    const m = setupMock([{ id: "1", language: "en", status: "failed" }]);
+    const res = await submitTranscriptJob(VIDEO, ["en", "es"]);
+    expect(res.success).toBe(true);
+    const updates = calls(m, /update public\.transcripts/);
+    expect(updates).toHaveLength(1);
+    expect((updates[0][1] as unknown[])[0]).toEqual(["1"]);
+    expect(calls(m, /insert into/).map(([, p]) => (p as unknown[])[2])).toEqual(["es"]);
   });
 
-  it("updates stale records to pending and inserts missing languages (UC3)", async () => {
-    const { mockInsert, mockUpdate, mockUpdateEq, mockUpdateIn } = setupMock({
-      existingRecords: [{ id: "rec-1", language: "en", status: "failed" }],
-    });
-
-    const result = await submitTranscriptJob("abc123", ["en", "ru"]);
-
-    expect(result).toEqual({ success: true });
-    expect(mockUpdate).toHaveBeenCalledWith({ status: "pending" });
-    expect(mockUpdateEq).toHaveBeenCalledWith("youtube_video_id", "abc123");
-    expect(mockUpdateIn).toHaveBeenCalledWith("id", ["rec-1"]);
-    expect(mockInsert).toHaveBeenCalledWith([
-      expect.objectContaining({
-        youtube_video_id: "abc123",
-        language: "ru",
-        status: "pending",
-      }),
-    ]);
-  });
-
-  it("does not update records with active status (UC3 — done)", async () => {
-    const { mockInsert, mockUpdate } = setupMock({
-      existingRecords: [{ id: "rec-1", language: "en", status: "done" }],
-    });
-
-    const result = await submitTranscriptJob("abc123", ["en", "ru"]);
-
-    expect(result).toEqual({ success: true });
-    expect(mockUpdate).not.toHaveBeenCalled();
-    expect(mockInsert).toHaveBeenCalledWith([
-      expect.objectContaining({
-        youtube_video_id: "abc123",
-        language: "ru",
-        status: "pending",
-      }),
-    ]);
-  });
-
-  it("returns success when all languages already exist (UC4)", async () => {
-    const { mockInsert, mockUpdate } = setupMock({
-      existingRecords: [
-        { id: "rec-1", language: "en", status: "done" },
-        { id: "rec-2", language: "ru", status: "processing" },
-      ],
-    });
-
-    const result = await submitTranscriptJob("abc123", ["en", "ru"]);
-
-    expect(result).toEqual({ success: true });
-    expect(mockUpdate).not.toHaveBeenCalled();
-    expect(mockInsert).not.toHaveBeenCalled();
-  });
-
-  it("does not update records with processing or queued status", async () => {
-    const { mockUpdate, mockInsert } = setupMock({
-      existingRecords: [
-        { id: "rec-1", language: "en", status: "processing" },
-        { id: "rec-2", language: "ru", status: "queued" },
-      ],
-    });
-
-    const result = await submitTranscriptJob("abc123", ["en", "ru"]);
-
-    expect(result).toEqual({ success: true });
-    expect(mockUpdate).not.toHaveBeenCalled();
-    expect(mockInsert).not.toHaveBeenCalled();
-  });
-
-  it("does not update records with waiting_dependency status (UC5)", async () => {
-    const { mockUpdate, mockInsert } = setupMock({
-      existingRecords: [
-        { id: "rec-1", language: "en", status: "processing" },
-        { id: "rec-2", language: "ru", status: "waiting_dependency" },
-      ],
-    });
-
-    const result = await submitTranscriptJob("abc123", ["en", "ru"]);
-
-    expect(result).toEqual({ success: true });
-    expect(mockUpdate).not.toHaveBeenCalled();
-    expect(mockInsert).not.toHaveBeenCalled();
-  });
+  it.each(["done", "processing", "queued", "pending", "waiting_dependency"])(
+    "does not touch records with %s status",
+    async (status) => {
+      const m = setupMock([{ id: "1", language: "en", status }]);
+      const res = await submitTranscriptJob(VIDEO, ["en"]);
+      expect(res.success).toBe(true);
+      expect(calls(m, /update|insert/)).toHaveLength(0);
+    },
+  );
 
   it("returns error when insert fails", async () => {
-    setupMock({
-      existingRecords: [],
-      insertError: { message: "DB write failed" },
-    });
-
-    const result = await submitTranscriptJob("abc123", ["en"]);
-
-    expect(result).toEqual({ success: false, error: "DB write failed" });
+    setupMock([], /insert into/);
+    const res = await submitTranscriptJob(VIDEO, ["en"]);
+    expect(res).toEqual({ success: false, error: "db down" });
   });
 });

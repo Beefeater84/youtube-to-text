@@ -1,5 +1,14 @@
 # YouTube to Text (MD)
 
+> **Run it on your own computer.** Give this repository to Claude (Claude Code
+> or the Claude desktop app) and ask: *"Install this app on my computer."*
+> Claude follows [INSTALL.md](INSTALL.md): it installs Docker if needed,
+> starts the app, and opens **http://localhost:3000**. The only thing you
+> provide is your OpenAI API key, which you paste on the app's **Settings** page.
+>
+> Already have Docker? Run `docker compose up -d --build` in this folder and
+> open http://localhost:3000/settings.
+
 ### Project Goal
 Transform videos into Markdown files optimal for LLMs and Notebooks.
 

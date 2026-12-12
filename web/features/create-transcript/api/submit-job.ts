@@ -1,76 +1,62 @@
 "use server";
 
-import { createClient } from "@/libs/supabase/server";
+import { revalidatePath } from "next/cache";
+import { query } from "@/libs/db";
 
 interface SubmitResult {
   success: boolean;
   error?: string;
 }
 
-const ACTIVE_STATUSES = ["done", "processing", "queued", "waiting_dependency"];
+const ACTIVE_STATUSES = ["done", "processing", "queued", "waiting_dependency", "pending"];
 
 /**
- * Server Action: validates the user, checks for duplicates, re-queues
- * stale records, and inserts new transcript records per requested language.
+ * Server Action: checks for duplicates, re-queues failed records, and inserts
+ * new transcript records per requested language.
  * Called from CreateTranscriptForm on the /dashboard page.
  */
 export async function submitTranscriptJob(
   videoId: string,
   languages: string[],
 ): Promise<SubmitResult> {
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+    return { success: false, error: "Invalid YouTube video ID." };
+  }
+  if (languages.length === 0 || languages.some((l) => !/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(l))) {
+    return { success: false, error: "Invalid language selection." };
+  }
+
   try {
-    const supabase = await createClient();
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
-      return { success: false, error: "You must be signed in." };
-    }
-
-    const { data: existing } = await supabase
-      .from("transcripts")
-      .select("id, language, status")
-      .eq("youtube_video_id", videoId)
-      .in("language", languages);
-
-    const existingRecords = existing ?? [];
-    const existingLangs = new Set(
-      existingRecords.map((row) => row.language as string),
+    const existing = await query<{ id: string; language: string; status: string }>(
+      `select id, language, status from public.transcripts
+        where youtube_video_id = $1 and language = any($2::text[])`,
+      [videoId, languages],
     );
 
-    const staleRecords = existingRecords.filter(
-      (row) => !ACTIVE_STATUSES.includes(row.status as string),
-    );
+    const existingLangs = new Set(existing.map((row) => row.language));
+    const staleIds = existing
+      .filter((row) => !ACTIVE_STATUSES.includes(row.status))
+      .map((row) => row.id);
 
-    if (staleRecords.length > 0) {
-      const staleIds = staleRecords.map((row) => row.id as string);
-      await supabase
-        .from("transcripts")
-        .update({ status: "pending" })
-        .eq("youtube_video_id", videoId)
-        .in("id", staleIds);
+    if (staleIds.length > 0) {
+      await query(
+        `update public.transcripts
+            set status = 'pending', started_at = null, retry_count = 0, error_message = null
+          where id = any($1::uuid[])`,
+        [staleIds],
+      );
     }
 
-    const newLangs = languages.filter((lang) => !existingLangs.has(lang));
-
-    if (newLangs.length > 0) {
-      const rows = newLangs.map((lang) => ({
-        youtube_video_id: videoId,
-        title: videoId,
-        slug: lang === "en" ? videoId : `${videoId}-${lang}`,
-        status: "pending" as const,
-        language: lang,
-        user_id: user.id,
-      }));
-
-      const { error } = await supabase.from("transcripts").insert(rows);
-
-      if (error) {
-        return { success: false, error: error.message };
-      }
+    for (const lang of languages.filter((l) => !existingLangs.has(l))) {
+      await query(
+        `insert into public.transcripts (youtube_video_id, title, slug, status, language)
+         values ($1, $1, $2, 'pending', $3)
+         on conflict do nothing`,
+        [videoId, lang === "en" ? videoId : `${videoId}-${lang}`, lang],
+      );
     }
 
+    revalidatePath("/dashboard");
     return { success: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";

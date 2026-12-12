@@ -1,3 +1,5 @@
+> **Outdated (Dec 2026):** the app now runs locally for one user with Docker Compose. Supabase, Google auth and the VPS deploy were removed. See `CLAUDE.md` and `INSTALL.md` for the current architecture.
+
 # Tech Stack
 
 ## Languages & Frameworks

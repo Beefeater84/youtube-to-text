@@ -1,16 +1,13 @@
 export {
   getTranscriptBySlug,
-  getAllTranscriptSlugs,
-  getAllTranscriptChannelSlugs,
   fetchTranscriptMarkdown,
-  getTranscriptPageData,
   getTranscriptPageDataByChannelAndSlug,
 } from "./api/get-transcript";
 export {
   getLatestVideoGroups,
   getVideoGroupsTotalCount,
-  getUserTranscripts,
-  getUserTranscriptsCount,
+  getAllJobs,
+  getAllJobsCount,
 } from "./api/get-transcripts";
 export type {
   Transcript,
