@@ -1,24 +1,17 @@
 from __future__ import annotations
 
-import os
-
-from src import config
+from src.db import current_backend
+from src.storage import object_path, upload_supabase, write_local
 
 
 def upload_to_storage(video_id: str, language: str, markdown_content: str) -> str:
     """
-    Write a Markdown transcript to the shared transcripts volume and return
-    the URL the web app serves it under.
-    Path convention: {shard}/{videoId}/{lang}.md where shard = first 2 chars of videoId.
+    Save a Markdown transcript to the active backend and return its URL:
+    a /files/... path served by the web app (local), or the public URL of
+    the file in the Supabase "transcripts" bucket.
     """
-    shard = video_id[:2]
-    rel = f"{shard}/{video_id}/{language}.md"
-    path = os.path.join(config.TRANSCRIPTS_DIR, shard, video_id, f"{language}.md")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(markdown_content)
-    os.replace(tmp, path)
-
-    return f"{config.TRANSCRIPTS_URL_PREFIX}/{rel}"
+    rel = object_path(video_id, language)
+    backend = current_backend()
+    if backend.kind == "supabase":
+        return upload_supabase(backend, rel, markdown_content)
+    return write_local(rel, markdown_content)

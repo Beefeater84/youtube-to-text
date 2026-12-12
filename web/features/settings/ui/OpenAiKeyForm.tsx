@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { SecretInput } from "@/shared/ui";
 import { saveOpenAiKey, removeOpenAiKey } from "../api/actions";
 
 interface OpenAiKeyFormProps {
@@ -50,10 +51,9 @@ export function OpenAiKeyForm({ maskedKey }: OpenAiKeyFormProps) {
           >
             {maskedKey ? "Replace key" : "Paste key"}
           </label>
-          <input
+          <SecretInput
             id="openai_api_key"
             name="openai_api_key"
-            type="password"
             autoComplete="off"
             placeholder="sk-..."
             className="w-full border-2 border-ink bg-paper px-4 py-2.5 font-label text-[0.85rem] outline-none placeholder:text-ink-ghost focus:shadow-[2px_2px_0_#0a0a0a]"

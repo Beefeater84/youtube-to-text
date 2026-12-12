@@ -185,6 +185,26 @@ port in the URLs below.
   has no login, so it is not exposed to the network.
 - Stop: `docker compose stop`. Start: `docker compose start` (inside the folder).
 
+## Optional: keep transcripts in Supabase (read them from other computers)
+
+By default the database and the transcript files live on this computer. To
+read transcripts from other computers, the person can connect a free Supabase
+project on **Settings → Where transcripts are stored**. They fill in three
+fields: the link to the project page (copied from the browser bar), the secret
+key (`sb_secret_…`, the page links straight to it) and the database password.
+The app finds the right database server by itself. Never ask for these in
+chat: the person types them on the Settings page.
+
+- After saving, every new transcript is written to the Supabase database and
+  to a public Storage bucket named `transcripts`, so each `.md` file has a
+  public link.
+- On another computer, install the app the same way and paste the same
+  Supabase details: it shows the same transcripts.
+- Switching does not copy transcripts. Local ones come back after switching
+  back to "this computer".
+- "The database password is wrong": the person can set a new one from the
+  link under the password field, then press Connect again.
+
 ## Maintenance commands (for the assistant)
 
 | Task | Command (run inside the repository folder) |

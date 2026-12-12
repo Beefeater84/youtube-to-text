@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { query } from "@/libs/db";
-import { readTranscriptFile } from "@/libs/storage";
+import { readTranscript } from "@/libs/storage";
 import type { LanguageVersion, TranscriptWithChannel } from "../model/types";
 
 const TRANSCRIPT_WITH_CHANNEL_SELECT = `
@@ -20,11 +20,11 @@ export async function getTranscriptBySlug(
   return rows[0] ?? null;
 }
 
-/** Reads the transcript Markdown from local storage (markdown_url = /files/...). */
+/** Reads the transcript Markdown (local /files/... path or Supabase public URL). */
 export async function fetchTranscriptMarkdown(
   url: string,
 ): Promise<string | null> {
-  return readTranscriptFile(url);
+  return readTranscript(url);
 }
 
 async function getLanguageVersions(videoId: string): Promise<LanguageVersion[]> {

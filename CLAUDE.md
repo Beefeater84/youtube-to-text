@@ -24,6 +24,23 @@ Everything runs with `docker compose up -d --build` (see `docker-compose.yml`):
 
 Transcript text is stored only as files, never in Postgres.
 
+### Optional Supabase backend
+
+`/settings` can switch the data backend to Supabase (keys `storage_backend`,
+`supabase_url`, `supabase_service_key`, `supabase_db_url` in the local
+`settings` table). The local Postgres always holds `settings`; only the data
+tables move.
+
+- Web: `localQuery()` always hits the local DB; `query()` hits the active
+  backend (`web/libs/backend`). Saving checks the bucket, applies
+  `db/schema.sql` to Supabase and only then switches.
+- Worker: `refresh_backend()` (`worker/src/db.py`) re-reads the choice between
+  jobs, never mid-job. Files go to the public `transcripts` bucket via the
+  Storage REST API, and `markdown_url` is then a full `https://` URL.
+- The form asks only for project link, secret key and DB password;
+  `web/libs/supabase/pooler.ts` finds the Session pooler host by trying every
+  region (the direct `db.<ref>.supabase.co` host is IPv6-only).
+
 ## Development
 
 - Web tests: `cd web && npx vitest run`; typecheck: `npx tsc --noEmit`.

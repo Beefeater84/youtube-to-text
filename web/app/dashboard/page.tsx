@@ -5,6 +5,7 @@ import { CreateTranscriptForm } from "@/features/create-transcript";
 import { DashboardJobList, AutoRefresh } from "@/widgets/dashboard";
 import { Pagination } from "@/shared/ui";
 import { OPENAI_KEY_SETTING, getSetting } from "@/libs/settings";
+import { getBackendConfig } from "@/libs/backend";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ export default async function DashboardPage({
   const currentPage = Math.max(1, parseInt(pageParam ?? "1", 10) || 1);
   const pageSize = 20;
 
+  const backend = await getBackendConfig();
   const [transcripts, totalCount, apiKey] = await Promise.all([
     getAllJobs(currentPage, pageSize),
     getAllJobsCount(),
@@ -41,6 +43,17 @@ export default async function DashboardPage({
       </h1>
 
       <hr className="rule-double my-6" />
+
+      <p className="mb-6 font-label text-[0.75rem] uppercase tracking-[0.1em] text-ink-muted">
+        Stored on:{" "}
+        <span className="text-ink">
+          {backend.kind === "supabase" ? "Supabase (readable from any computer)" : "this computer"}
+        </span>{" "}
+        ·{" "}
+        <Link href="/settings#storage" className="underline underline-offset-2 hover:text-ink">
+          change
+        </Link>
+      </p>
 
       {!apiKey && (
         <div className="mb-6 border-3 border-ink bg-ink px-6 py-4 text-paper">

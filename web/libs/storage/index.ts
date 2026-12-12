@@ -31,3 +31,22 @@ export async function readTranscriptFile(urlOrRel: string): Promise<string | nul
     return null;
   }
 }
+
+/**
+ * Reads a transcript by its markdown_url: a local /files/... path, or the
+ * public https:// URL of a file in Supabase Storage.
+ */
+export async function readTranscript(markdownUrl: string): Promise<string | null> {
+  if (/^https:\/\//i.test(markdownUrl)) {
+    try {
+      const res = await fetch(markdownUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
+      return res.ok ? await res.text() : null;
+    } catch {
+      return null;
+    }
+  }
+  return readTranscriptFile(markdownUrl);
+}

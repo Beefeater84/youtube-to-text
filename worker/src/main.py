@@ -20,6 +20,7 @@ from src.db import (  # noqa: E402
     mark_job_done,
     mark_job_failed,
     recover_stale_jobs,
+    refresh_backend,
     requeue_job,
     wait_for_db,
 )
@@ -64,9 +65,27 @@ def main() -> None:
     )
 
     key_warning_shown = False
+    backend_error: str | None = None
 
     while not _shutting_down:
         try:
+            # Follow the storage backend chosen on the Settings page.
+            # Only here, between jobs, so a job never moves mid-way.
+            try:
+                refresh_backend()
+                if backend_error:
+                    logger.info("storage backend reachable again")
+                    backend_error = None
+            except Exception as e:
+                message = (str(e).strip().splitlines() or [type(e).__name__])[0]
+                if message != backend_error:
+                    logger.error(
+                        "cannot use the storage backend from Settings, "
+                        "staying on the previous one: %s",
+                        message,
+                    )
+                    backend_error = message
+
             if not has_openai_key():
                 if not key_warning_shown:
                     logger.warning(

@@ -1,4 +1,12 @@
-"""Postgres access for the worker (plain psycopg, no Supabase)."""
+"""Postgres access for the worker (plain psycopg).
+
+Two connections:
+- the config connection always goes to the local Docker Postgres (DATABASE_URL),
+  where the `settings` table lives (OpenAI key, storage backend choice);
+- the data connection goes to the active backend: the same local database, or
+  the Supabase database chosen on the Settings page. It only changes between
+  jobs, in refresh_backend().
+"""
 
 from __future__ import annotations
 
@@ -12,41 +20,76 @@ import psycopg
 from psycopg.rows import dict_row
 
 from src import config
+from src.backend import Backend, backend_from_settings
 from src.models import TranscriptJob
 from src.slugify import slugify
 
 logger = logging.getLogger(__name__)
 
-_conn: psycopg.Connection | None = None
+_config_conn: psycopg.Connection | None = None
+_data_conn: psycopg.Connection | None = None
+_active: Backend = Backend.local(config.DATABASE_URL)
 
 
 class MissingApiKey(RuntimeError):
     """Raised when no OpenAI key is configured in Settings."""
 
 
+def _connect(backend: Backend) -> psycopg.Connection:
+    if backend.kind == "supabase":
+        # Supabase needs TLS. The pooler may not keep prepared statements,
+        # so psycopg must not create them.
+        return psycopg.connect(
+            backend.db_url,
+            autocommit=True,
+            row_factory=dict_row,
+            prepare_threshold=None,
+            sslmode="require",
+            connect_timeout=15,
+        )
+    return psycopg.connect(backend.db_url, autocommit=True, row_factory=dict_row)
+
+
+def get_config_conn() -> psycopg.Connection:
+    """Connection to the local database that holds the settings."""
+    global _config_conn
+    if _config_conn is None or _config_conn.closed or _config_conn.broken:
+        _config_conn = _connect(Backend.local(config.DATABASE_URL))
+    return _config_conn
+
+
 def get_conn() -> psycopg.Connection:
-    """Return a shared autocommit connection, reconnecting if it was dropped."""
-    global _conn
-    if _conn is None or _conn.closed or _conn.broken:
-        _conn = psycopg.connect(config.DATABASE_URL, autocommit=True, row_factory=dict_row)
-    return _conn
+    """Connection to the active data backend, reconnecting if it was dropped."""
+    global _data_conn
+    if _data_conn is None or _data_conn.closed or _data_conn.broken:
+        _data_conn = _connect(_active)
+    return _data_conn
 
 
-def _execute(sql: str, params: tuple | dict | None = None) -> list[dict[str, Any]]:
-    """Run one statement and return its rows (empty list if it returns none)."""
-    with get_conn().cursor() as cur:
+def current_backend() -> Backend:
+    """The backend jobs are read from and transcripts are written to."""
+    return _active
+
+
+def _rows(conn: psycopg.Connection, sql: str, params: tuple | dict | None) -> list[dict[str, Any]]:
+    with conn.cursor() as cur:
         cur.execute(sql, params)
         if cur.description is None:
             return []
         return list(cur.fetchall())
 
 
+def _execute(sql: str, params: tuple | dict | None = None) -> list[dict[str, Any]]:
+    """Run one statement on the data backend and return its rows."""
+    return _rows(get_conn(), sql, params)
+
+
 def wait_for_db(timeout_s: float = 120) -> None:
-    """Block until Postgres accepts connections (it may still be starting)."""
+    """Block until the local Postgres accepts connections (it may still be starting)."""
     deadline = time.monotonic() + timeout_s
     while True:
         try:
-            _execute("select 1")
+            _rows(get_config_conn(), "select 1", None)
             return
         except psycopg.OperationalError as e:
             if time.monotonic() > deadline:
@@ -55,22 +98,70 @@ def wait_for_db(timeout_s: float = 120) -> None:
             time.sleep(2)
 
 
-def apply_schema() -> None:
-    """Apply the idempotent schema so upgrades reach existing installs."""
+def _apply_schema_to(conn: psycopg.Connection) -> None:
     path = config.SCHEMA_FILE
     if not os.path.exists(path):
         logger.warning("schema file not found at %s, skipping", path)
         return
     with open(path, encoding="utf-8") as f:
         sql = f.read()
-    with get_conn().cursor() as cur:
+    with conn.cursor() as cur:
         cur.execute(sql)
+
+
+def apply_schema() -> None:
+    """Apply the idempotent schema to the local database (and the active backend)."""
+    _apply_schema_to(get_config_conn())
+    if _active.kind != "local":
+        _apply_schema_to(get_conn())
     logger.info("schema applied")
 
 
 def get_setting(key: str) -> str | None:
-    rows = _execute("select value from public.settings where key = %s", (key,))
+    rows = _rows(get_config_conn(), "select value from public.settings where key = %s", (key,))
     return rows[0]["value"] if rows else None
+
+
+def _read_settings(keys: list[str]) -> dict[str, str]:
+    rows = _rows(
+        get_config_conn(),
+        "select key, value from public.settings where key = any(%s)",
+        (keys,),
+    )
+    return {r["key"]: r["value"] for r in rows}
+
+
+def refresh_backend() -> Backend:
+    """Re-read the storage backend from Settings and switch to it if it changed.
+
+    Called between jobs only, so a job is always finished where it started.
+    If the new backend is unreachable, the error propagates and the worker
+    keeps using the previous one until the next try.
+    """
+    global _active, _data_conn
+    wanted = backend_from_settings(
+        _read_settings(
+            ["storage_backend", "supabase_url", "supabase_service_key", "supabase_db_url"]
+        ),
+        local_db_url=config.DATABASE_URL,
+    )
+    if wanted == _active:
+        return _active
+
+    conn = _connect(wanted)
+    try:
+        _apply_schema_to(conn)
+    except Exception:
+        conn.close()
+        raise
+
+    old = _data_conn
+    _data_conn, _active = conn, wanted
+    if old is not None and not old.closed:
+        old.close()
+    logger.info("storage backend is now %s", wanted.describe())
+    recover_stale_jobs()
+    return _active
 
 
 def get_openai_key() -> str:
@@ -307,12 +398,3 @@ def wake_dependents(video_id: str) -> None:
     woken = rows[0]["n"] if rows else 0
     if woken:
         logger.info("woke %d dependent job(s) for %s", woken, video_id)
-
-
-def download_markdown_from_storage(markdown_url: str) -> str:
-    """Read a transcript .md file from local storage by its /files/... URL."""
-    prefix = config.TRANSCRIPTS_URL_PREFIX.rstrip("/") + "/"
-    rel = markdown_url.split(prefix, 1)[-1] if prefix in markdown_url else markdown_url.lstrip("/")
-    path = os.path.join(config.TRANSCRIPTS_DIR, *rel.split("/"))
-    with open(path, encoding="utf-8") as f:
-        return f.read()

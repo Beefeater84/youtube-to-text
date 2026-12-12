@@ -6,7 +6,6 @@ from src.db import (
     create_pending_job,
     create_sibling_transcript,
     defer_for_dependency,
-    download_markdown_from_storage,
     enrich_transcript,
     find_done_transcript,
     find_or_create_channel,
@@ -26,6 +25,7 @@ from src.pipeline.parse_markdown import parse_markdown_to_sections
 from src.pipeline.process_with_llm import process_with_llm
 from src.pipeline.translate_with_llm import translate_sections, translate_title
 from src.pipeline.upload_to_storage import upload_to_storage
+from src.storage import read_markdown as download_markdown_from_storage
 from src.slugify import slugify
 
 logger = logging.getLogger(__name__)
