@@ -1,10 +1,12 @@
 import "server-only";
-import { query } from "@/libs/db";
+import { localQuery } from "@/libs/db";
 
 export const OPENAI_KEY_SETTING = "openai_api_key";
 
+// Settings always live in the local database, whatever the data backend is.
+
 export async function getSetting(key: string): Promise<string | null> {
-  const rows = await query<{ value: string }>(
+  const rows = await localQuery<{ value: string }>(
     "select value from public.settings where key = $1",
     [key],
   );
@@ -12,7 +14,7 @@ export async function getSetting(key: string): Promise<string | null> {
 }
 
 export async function setSetting(key: string, value: string): Promise<void> {
-  await query(
+  await localQuery(
     `insert into public.settings (key, value, updated_at) values ($1, $2, now())
      on conflict (key) do update set value = excluded.value, updated_at = now()`,
     [key, value],
@@ -20,7 +22,7 @@ export async function setSetting(key: string, value: string): Promise<void> {
 }
 
 export async function deleteSetting(key: string): Promise<void> {
-  await query("delete from public.settings where key = $1", [key]);
+  await localQuery("delete from public.settings where key = $1", [key]);
 }
 
 /** Shows only the start and end of a secret, e.g. "sk-pr…x9Qa". */

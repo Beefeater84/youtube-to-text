@@ -209,3 +209,26 @@ begin
   return recovered;
 end;
 $$;
+
+------------------------------------------------------------
+-- Supabase hardening (also harmless on plain Postgres).
+-- The app connects as the table owner, which bypasses RLS. Enabling RLS with
+-- no policies means Supabase's public REST API (anon / authenticated keys)
+-- can neither read nor change these tables.
+------------------------------------------------------------
+alter table public.settings     enable row level security;
+alter table public.channels     enable row level security;
+alter table public.transcripts  enable row level security;
+alter table public.tags         enable row level security;
+alter table public.channel_tags enable row level security;
+
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke execute on function public.grab_pending_transcript() from public, anon, authenticated;
+    revoke execute on function public.increment_retry_and_fail(uuid, text) from public, anon, authenticated;
+    revoke execute on function public.wake_dependent_jobs(text) from public, anon, authenticated;
+    revoke execute on function public.recover_stale_jobs(integer, integer) from public, anon, authenticated;
+  end if;
+end
+$$;
