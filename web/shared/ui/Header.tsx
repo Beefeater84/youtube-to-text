@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { HeaderAuth } from "./HeaderAuth";
 
 export function Header() {
   return (
@@ -8,7 +7,18 @@ export function Header() {
         <span>VOL. I · No. 1</span>
         <div className="flex items-center gap-4">
           <span>ESTABLISHED 2026</span>
-          <HeaderAuth />
+          <Link
+            href="/dashboard"
+            className="cursor-pointer border border-ink px-2.5 py-0.5 font-label text-[0.65rem] uppercase tracking-[0.1em] transition-[background-color,color] duration-150 hover:bg-ink hover:text-paper"
+          >
+            Dashboard
+          </Link>
+          <Link
+            href="/settings"
+            className="cursor-pointer border border-ink px-2.5 py-0.5 font-label text-[0.65rem] uppercase tracking-[0.1em] transition-[background-color,color] duration-150 hover:bg-ink hover:text-paper"
+          >
+            Settings
+          </Link>
         </div>
       </div>
 

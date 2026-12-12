@@ -4,8 +4,8 @@ version = "0.4.0"
 description = "Transcript processing worker using yt-dlp and OpenAI"
 requires-python = ">=3.12"
 dependencies = [
-    "yt-dlp",
-    "supabase",
+    "yt-dlp[default]",
+    "psycopg[binary]>=3.2",
     "openai",
     "python-dotenv",
     "Unidecode",

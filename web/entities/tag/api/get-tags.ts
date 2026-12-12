@@ -1,4 +1,4 @@
-import { createStaticClient } from "@/libs/supabase";
+import { query } from "@/libs/db";
 import type { Tag } from "../model/types";
 
 /**
@@ -6,14 +6,8 @@ import type { Tag } from "../model/types";
  * Returns first N tags ordered by name.
  */
 export async function getTopTags(limit: number = 5): Promise<Tag[]> {
-  const supabase = createStaticClient();
-
-  const { data, error } = await supabase
-    .from("tags")
-    .select("id, name, slug")
-    .order("name")
-    .limit(limit);
-
-  if (error || !data) return [];
-  return data as Tag[];
+  return query<Tag>(
+    "select id, name, slug from public.tags order by name limit $1",
+    [limit],
+  );
 }

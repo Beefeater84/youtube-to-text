@@ -6,6 +6,7 @@ import logging
 from openai import OpenAI
 
 from src import config
+from src.db import get_openai_key
 from src.models import ProcessedSection, RawSegment
 
 logger = logging.getLogger(__name__)
@@ -81,13 +82,13 @@ def _call_llm(
     source_language: str,
 ) -> list[ProcessedSection]:
     """Send a batch of segments to OpenAI and parse the structured response."""
-    client = OpenAI(api_key=config.OPENAI_API_KEY)
+    client = OpenAI(api_key=get_openai_key())
     language_name = _lang_code_to_name(source_language)
     system_prompt = _SYSTEM_PROMPT.format(language_name=language_name)
     segment_text = "\n".join(f"[{round(s.offset)}s] {s.text}" for s in segments)
 
     response = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=config.OPENAI_MODEL,
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": system_prompt},

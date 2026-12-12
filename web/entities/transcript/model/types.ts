@@ -19,7 +19,8 @@ export interface Transcript {
   duration_seconds: number | null;
   markdown_url: string | null;
   status: "pending" | "queued" | "processing" | "done" | "failed" | "waiting_dependency";
-  user_id: string | null;
+  retry_count: number;
+  error_message: string | null;
   published_at: string | null;
   created_at: string;
   updated_at: string;

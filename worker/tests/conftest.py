@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import os
 
-os.environ.setdefault("SUPABASE_URL", "http://localhost:54321")
-os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
+os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
 os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
 
 import pytest

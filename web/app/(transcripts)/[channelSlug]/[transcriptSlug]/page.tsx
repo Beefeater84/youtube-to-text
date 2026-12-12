@@ -1,6 +1,5 @@
 import {
   fetchTranscriptMarkdown,
-  getAllTranscriptChannelSlugs,
   getTranscriptPageDataByChannelAndSlug,
   LanguageSwitcher,
 } from "@/entities/transcript";
@@ -8,12 +7,11 @@ import {
   VideoPlayer,
   VideoPlayerProvider,
 } from "@/features/video-player";
-import { getBaseUrl, formatTime, parseTranscript } from "@/shared/lib";
+import { formatTime, parseTranscript } from "@/shared/lib";
 import {
   MarkdownContent,
   TableOfContents,
 } from "@/widgets/transcript-article";
-import { AuthCTA } from "@/widgets/auth-cta";
 import { DownloadTranscriptButton } from "@/features/download-transcript";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -23,11 +21,7 @@ interface PageProps {
   params: Promise<{ channelSlug: string; transcriptSlug: string }>;
 }
 
-export const revalidate = 86400; // 24h ISR
-
-export async function generateStaticParams() {
-  return getAllTranscriptChannelSlugs();
-}
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({
   params,
@@ -74,12 +68,7 @@ export default async function TranscriptPage({ params }: PageProps) {
   const markdownUrl = transcript.markdown_url;
   if (!markdownUrl) notFound();
 
-  const baseUrl = getBaseUrl();
-  const fullUrl = markdownUrl.startsWith("http")
-    ? markdownUrl
-    : `${baseUrl}${markdownUrl}`;
-
-  const raw = await fetchTranscriptMarkdown(fullUrl);
+  const raw = await fetchTranscriptMarkdown(markdownUrl);
   if (!raw) notFound();
 
   const { frontmatter, body } = parseTranscript(raw);
@@ -192,8 +181,6 @@ export default async function TranscriptPage({ params }: PageProps) {
         </VideoPlayerProvider>
 
         <hr className="rule-thin my-8" />
-
-        <AuthCTA />
 
         <hr className="rule-thick mt-10" />
 

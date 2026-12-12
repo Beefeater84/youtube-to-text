@@ -1,8 +1,5 @@
 export { getTopChannels } from "./api/get-channels";
-export {
-  getChannelBySlug,
-  getAllChannelSlugs,
-} from "./api/get-channel-by-slug";
+export { getChannelBySlug } from "./api/get-channel-by-slug";
 export {
   getChannelVideoGroups,
   getChannelVideoGroupsCount,

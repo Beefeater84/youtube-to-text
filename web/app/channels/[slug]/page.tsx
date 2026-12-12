@@ -1,7 +1,6 @@
 import Link from "next/link";
 import {
   getChannelBySlug,
-  getAllChannelSlugs,
   getChannelVideoGroups,
   getChannelVideoGroupsCount,
 } from "@/entities/channel";
@@ -10,17 +9,11 @@ import { Pagination } from "@/shared/ui";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-export const revalidate = 3600;
+export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
   searchParams: Promise<{ page?: string }>;
-}
-
-/** Pre-generates pages for all channels with completed transcripts. */
-export async function generateStaticParams() {
-  const slugs = await getAllChannelSlugs();
-  return slugs.map((slug) => ({ slug }));
 }
 
 /** Builds SEO metadata for the channel page. */

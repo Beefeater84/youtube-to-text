@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import signal
-import sys
 import time
 
 from dotenv import load_dotenv
@@ -12,15 +11,20 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from src import config  # noqa: E402 — must load .env before config reads os.environ
-from src.db import (
-    ensure_storage_bucket,
+from src.db import (  # noqa: E402
+    MissingApiKey,
+    apply_schema,
+    ensure_storage_dir,
     grab_next_job,
+    has_openai_key,
     mark_job_done,
     mark_job_failed,
     recover_stale_jobs,
+    requeue_job,
+    wait_for_db,
 )
-from src.models import DependencyPending
-from src.pipeline.run import run_pipeline
+from src.models import DependencyPending  # noqa: E402
+from src.pipeline.run import run_pipeline  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -47,8 +51,10 @@ def main() -> None:
 
     logger.info("starting...")
 
+    wait_for_db()
+    apply_schema()
     recover_stale_jobs()
-    ensure_storage_bucket()
+    ensure_storage_dir()
 
     logger.info(
         "polling every %.1fs (stale=%dmin, maxRetries=%d)",
@@ -57,8 +63,21 @@ def main() -> None:
         config.MAX_RETRIES,
     )
 
+    key_warning_shown = False
+
     while not _shutting_down:
         try:
+            if not has_openai_key():
+                if not key_warning_shown:
+                    logger.warning(
+                        "OpenAI API key is not set, jobs will wait in the queue. "
+                        "Open the Settings page of the app and paste your key."
+                    )
+                    key_warning_shown = True
+                time.sleep(config.POLL_INTERVAL_S)
+                continue
+            key_warning_shown = False
+
             job = grab_next_job()
 
             if job is None:
@@ -78,6 +97,9 @@ def main() -> None:
                 logger.info("job %s done", job.id)
             except DependencyPending:
                 logger.info("job %s waiting for EN dependency, requeued", job.id)
+            except MissingApiKey:
+                logger.warning("job %s: OpenAI key missing, back to queue", job.id)
+                requeue_job(job.id)
             except Exception as e:
                 message = str(e) or "Unknown pipeline error"
                 logger.error("job %s failed: %s", job.id, message)

@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { VideoGroup } from "../model/types";
 import { DownloadTranscriptButton } from "@/features/download-transcript";
-import { getBaseUrl } from "@/shared/lib";
 
 /**
  * Displays a single video group as a newspaper-style card.
@@ -26,12 +25,7 @@ export function TranscriptCard({ video }: { video: VideoGroup }) {
         )}
         <div className="flex gap-3">
           {video.languages.map((lang) => {
-            const baseUrl = getBaseUrl();
-            const fullUrl = lang.markdown_url
-              ? lang.markdown_url.startsWith("http")
-                ? lang.markdown_url
-                : `${baseUrl}${lang.markdown_url}`
-              : null;
+            const fullUrl = lang.markdown_url ?? null;
 
             return (
               <div key={lang.language} className="flex items-center gap-1">

@@ -70,7 +70,7 @@ def fetch_transcript(video_id: str, target_lang: str = "en") -> FetchResult:
         else:
             logger.error("YOUTUBE_COOKIES_FILE specified but not found: %s", cookie_file)
     else:
-        logger.warning("No YouTube cookies provided (YOUTUBE_COOKIES_FILE or YOUTUBE_COOKIES_CONTENT)")
+        logger.info("No YouTube cookies provided (optional)")
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:

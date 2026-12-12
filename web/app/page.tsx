@@ -8,7 +8,7 @@ import { getTopChannels } from "@/entities/channel";
 import { getTopTags } from "@/entities/tag";
 import { Pagination } from "@/shared/ui";
 
-export const revalidate = 3600;
+export const dynamic = "force-dynamic";
 
 interface HomeProps {
   searchParams: Promise<{ page?: string }>;

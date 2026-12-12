@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { TranscriptDashboardItem } from "@/entities/transcript";
 import { StatusBadge } from "./StatusBadge";
 import { DownloadTranscriptButton } from "@/features/download-transcript";
-import { getBaseUrl } from "@/shared/lib";
 
 interface DashboardJobListProps {
   transcripts: TranscriptDashboardItem[];
@@ -56,15 +55,22 @@ export function DashboardJobList({ transcripts }: DashboardJobListProps) {
               <span>{transcript.youtube_video_id} · {transcript.language}</span>
               {isDone && transcript.markdown_url && (
                 <DownloadTranscriptButton
-                  url={transcript.markdown_url.startsWith("http")
-                    ? transcript.markdown_url
-                    : `${getBaseUrl()}${transcript.markdown_url}`}
+                  url={transcript.markdown_url}
                   filename={`Job - ${transcript.title} (${transcript.language}).md`}
                   variant="icon"
                   language={transcript.language}
                 />
               )}
             </p>
+
+            {transcript.status === "failed" && transcript.error_message && (
+              <p className="mt-2 break-words font-body text-[0.75rem] leading-snug text-ink-muted">
+                {transcript.error_message.slice(0, 300)}
+                <span className="mt-1 block font-label text-[0.6rem] uppercase tracking-[0.08em] text-ink-ghost">
+                  Submit the same URL again to retry
+                </span>
+              </p>
+            )}
           </>
         );
 

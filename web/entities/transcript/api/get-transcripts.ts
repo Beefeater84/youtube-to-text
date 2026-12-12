@@ -1,90 +1,60 @@
-import { createStaticClient } from "@/libs/supabase";
-import type { VideoGroup, Transcript, TranscriptDashboardItem } from "../model/types";
+import { query } from "@/libs/db";
+import type { VideoGroup, TranscriptDashboardItem } from "../model/types";
 import { groupTranscriptsToVideos } from "../lib/grouping";
+
+/** Row shape consumed by groupTranscriptsToVideos. */
+export const VIDEO_ROW_SELECT = `
+  select t.youtube_video_id, t.title, t.slug, t.thumbnail_url, t.language,
+         t.duration_seconds, t.created_at, t.markdown_url,
+         case when c.id is null then null
+              else json_build_object('title', c.title, 'slug', c.slug) end as channels
+    from public.transcripts t
+    left join public.channels c on c.id = t.channel_id`;
 
 /**
  * Fetches a paginated list of completed transcripts grouped by video.
- * Each VideoGroup represents one YouTube video with all available language versions.
  * Used on the homepage main content area.
  */
 export async function getLatestVideoGroups(
   page: number = 1,
   pageSize: number = 20,
 ): Promise<VideoGroup[]> {
-  const supabase = createStaticClient();
-  const start = (page - 1) * pageSize;
-  const end = start + pageSize - 1;
-
-  const { data, error } = await supabase
-    .from("transcripts")
-    .select(
-      "youtube_video_id, title, slug, thumbnail_url, language, duration_seconds, created_at, markdown_url, channels(title, slug)",
-    )
-    .eq("status", "done")
-    .order("created_at", { ascending: false })
-    .range(start, end);
-
-  if (error || !data) return [];
-
-  return groupTranscriptsToVideos(data);
+  const rows = await query(
+    `${VIDEO_ROW_SELECT}
+      where t.status = 'done'
+      order by t.created_at desc
+      limit $1 offset $2`,
+    [pageSize, (page - 1) * pageSize],
+  );
+  return groupTranscriptsToVideos(rows);
 }
 
-/**
- * Returns total count of unique videos with at least one completed transcript.
- * For true unique count via REST API, we'd need a view, but for now we'll count transcripts 
- * which is close enough or use the count features.
- */
+/** Count of completed transcripts (used for pagination). */
 export async function getVideoGroupsTotalCount(): Promise<number> {
-  const supabase = createStaticClient();
-
-  const { count, error } = await supabase
-    .from("transcripts")
-    .select("*", { count: "exact", head: true })
-    .eq("status", "done");
-
-  if (error || count === null) return 0;
-  return count;
+  const rows = await query<{ n: number }>(
+    "select count(*) as n from public.transcripts where status = 'done'",
+  );
+  return rows[0]?.n ?? 0;
 }
 
-/**
- * Fetches user's transcripts for dashboard with pagination.
- */
-export async function getUserTranscripts(
-  userId: string,
+/** All transcript jobs for the dashboard, newest first. */
+export async function getAllJobs(
   page: number = 1,
   pageSize: number = 20,
 ): Promise<TranscriptDashboardItem[]> {
-  const supabase = createStaticClient();
-  const start = (page - 1) * pageSize;
-  const end = start + pageSize - 1;
-
-  const { data, error } = await supabase
-    .from("transcripts")
-    .select("*, channels(slug)")
-    .eq("user_id", userId)
-    .order("created_at", { ascending: false })
-    .range(start, end);
-
-  if (error || !data) return [];
-  return data.map((row) => ({
-    ...(row as Transcript),
-    channel_slug: (row.channels as { slug: string } | null)?.slug ?? null,
-  }));
+  return query<TranscriptDashboardItem>(
+    `select t.*, c.slug as channel_slug
+       from public.transcripts t
+       left join public.channels c on c.id = t.channel_id
+      order by t.created_at desc
+      limit $1 offset $2`,
+    [pageSize, (page - 1) * pageSize],
+  );
 }
 
-/**
- * Returns total count of jobs/transcripts for a specific user.
- */
-export async function getUserTranscriptsCount(
-  userId: string,
-): Promise<number> {
-  const supabase = createStaticClient();
-
-  const { count, error } = await supabase
-    .from("transcripts")
-    .select("*", { count: "exact", head: true })
-    .eq("user_id", userId);
-
-  if (error || count === null) return 0;
-  return count;
+export async function getAllJobsCount(): Promise<number> {
+  const rows = await query<{ n: number }>(
+    "select count(*) as n from public.transcripts",
+  );
+  return rows[0]?.n ?? 0;
 }

@@ -1,22 +1,24 @@
 from __future__ import annotations
 
-from src.db import get_supabase
+import os
+
+from src import config
 
 
 def upload_to_storage(video_id: str, language: str, markdown_content: str) -> str:
     """
-    Upload a Markdown transcript file to Supabase Storage and return its public URL.
+    Write a Markdown transcript to the shared transcripts volume and return
+    the URL the web app serves it under.
     Path convention: {shard}/{videoId}/{lang}.md where shard = first 2 chars of videoId.
     """
-    sb = get_supabase()
     shard = video_id[:2]
-    path = f"{shard}/{video_id}/{language}.md"
+    rel = f"{shard}/{video_id}/{language}.md"
+    path = os.path.join(config.TRANSCRIPTS_DIR, shard, video_id, f"{language}.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
 
-    sb.storage.from_("transcripts").upload(
-        path,
-        markdown_content.encode("utf-8"),
-        file_options={"content-type": "text/markdown", "upsert": "true"},
-    )
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(markdown_content)
+    os.replace(tmp, path)
 
-    res = sb.storage.from_("transcripts").get_public_url(path)
-    return res
+    return f"{config.TRANSCRIPTS_URL_PREFIX}/{rel}"
