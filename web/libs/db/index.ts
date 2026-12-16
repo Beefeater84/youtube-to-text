@@ -1,5 +1,6 @@
 import "server-only";
 import { getBackendConfig } from "@/libs/backend";
+import { assertNotPaused, noteFailure } from "./auth-pause";
 import { getPool, localDatabaseUrl, localQuery } from "./pools";
 
 export { localQuery };
@@ -13,10 +14,16 @@ export async function query<T = Record<string, unknown>>(
   params: unknown[] = [],
 ): Promise<T[]> {
   const backend = await getBackendConfig();
-  const pool =
-    backend.kind === "supabase"
-      ? getPool(backend.dbUrl, true)
-      : getPool(localDatabaseUrl(), false);
-  const res = await pool.query(sql, params);
-  return res.rows as T[];
+  if (backend.kind !== "supabase") {
+    const res = await getPool(localDatabaseUrl(), false).query(sql, params);
+    return res.rows as T[];
+  }
+  assertNotPaused(backend.dbUrl);
+  try {
+    const res = await getPool(backend.dbUrl, true).query(sql, params);
+    return res.rows as T[];
+  } catch (err) {
+    noteFailure(backend.dbUrl, err);
+    throw err;
+  }
 }
