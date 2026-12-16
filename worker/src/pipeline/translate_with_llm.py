@@ -55,19 +55,67 @@ def translate_sections(
         return sections
 
     if len(sections) <= _MAX_SECTIONS_PER_CHUNK:
-        return _call_llm(sections, source_language, target_language)
+        all_translated = _call_llm(sections, source_language, target_language)
+    else:
+        all_translated = []
+        for i in range(0, len(sections), _MAX_SECTIONS_PER_CHUNK):
+            chunk = sections[i : i + _MAX_SECTIONS_PER_CHUNK]
+            logger.info(
+                "translating chunk %d–%d of %d sections (%s → %s)",
+                i, min(i + _MAX_SECTIONS_PER_CHUNK, len(sections)),
+                len(sections), source_language, target_language,
+            )
+            all_translated.extend(_call_llm(chunk, source_language, target_language))
 
-    all_translated: list[ProcessedSection] = []
-    for i in range(0, len(sections), _MAX_SECTIONS_PER_CHUNK):
-        chunk = sections[i : i + _MAX_SECTIONS_PER_CHUNK]
-        logger.info(
-            "translating chunk %d–%d of %d sections (%s → %s)",
-            i, min(i + _MAX_SECTIONS_PER_CHUNK, len(sections)),
-            len(sections), source_language, target_language,
+    return _retranslate_shortened(sections, all_translated, source_language, target_language)
+
+
+# A translated section far shorter than the rest of the document (relative to
+# its source) was summarized: gpt-4o-mini turned 2300 chars of English into
+# 930 of Arabic in one section while the others kept ~80%. Compared to the
+# document's own median, so languages that are naturally shorter (Chinese,
+# Japanese) are not flagged.
+_MIN_RATIO_OF_MEDIAN = 0.6
+_MIN_CHECKED_CHARS = 300
+_RETRY_ATTEMPTS = 2
+
+
+def _retranslate_shortened(
+    sources: list[ProcessedSection],
+    translated: list[ProcessedSection],
+    source_language: str,
+    target_language: str,
+) -> list[ProcessedSection]:
+    """Translate again, one at a time, sections the model shortened."""
+    if len(sources) != len(translated):
+        return translated
+    ratios = [
+        len(t.content) / len(s.content)
+        for s, t in zip(sources, translated)
+        if len(s.content) >= _MIN_CHECKED_CHARS
+    ]
+    if len(ratios) < 3:
+        return translated
+    median = sorted(ratios)[len(ratios) // 2]
+    floor = median * _MIN_RATIO_OF_MEDIAN
+
+    result = list(translated)
+    for i, (src, out) in enumerate(zip(sources, translated)):
+        if len(src.content) < _MIN_CHECKED_CHARS or len(out.content) >= len(src.content) * floor:
+            continue
+        logger.warning(
+            "section at %ds came back shortened (%d → %d chars), translating it again",
+            src.timestamp, len(src.content), len(out.content),
         )
-        all_translated.extend(_call_llm(chunk, source_language, target_language))
-
-    return all_translated
+        best = out
+        for _ in range(_RETRY_ATTEMPTS):
+            again = _call_llm([src], source_language, target_language)
+            if len(again) == 1 and len(again[0].content) > len(best.content):
+                best = again[0]
+            if len(best.content) >= len(src.content) * floor:
+                break
+        result[i] = ProcessedSection(title=best.title, timestamp=out.timestamp, content=best.content)
+    return result
 
 
 def _call_llm(
