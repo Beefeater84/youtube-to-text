@@ -99,17 +99,18 @@ def fetch_transcript(video_id: str, target_lang: str = "en") -> FetchResult:
         description=info.get("description", ""),
     )
 
-    chosen_lang = _choose_subtitle_language(info, target_lang)
-    if chosen_lang is None:
+    chosen = _choose_subtitle_language(info, target_lang)
+    if chosen is None:
         raise RuntimeError(f"No subtitles available for video {video_id}")
+    track, chosen_lang = chosen
 
     if chosen_lang != target_lang:
-        logger.info("no %s subtitles, falling back to %s", target_lang, chosen_lang)
+        logger.info("no %s subtitles, falling back to %s (track %s)", target_lang, chosen_lang, track)
     else:
-        logger.info("subtitle language: %s (requested)", target_lang)
+        logger.info("subtitle language: %s (track %s)", target_lang, track)
 
-    _download_subtitle_from_info(info, video_id, chosen_lang)
-    segments = _parse_subtitles(video_id, chosen_lang)
+    _download_subtitle_from_info(info, video_id, track)
+    segments = _parse_subtitles(video_id, track)
 
     if not segments:
         raise RuntimeError(
@@ -119,39 +120,72 @@ def fetch_transcript(video_id: str, target_lang: str = "en") -> FetchResult:
     return FetchResult(metadata=metadata, segments=segments, source_language=chosen_lang)
 
 
-def _choose_subtitle_language(info: dict, target_lang: str) -> str | None:
+def _choose_subtitle_language(info: dict, target_lang: str) -> tuple[str, str] | None:
     """
-    Pick the best subtitle language from yt-dlp info dict.
+    Pick the best subtitle track from yt-dlp info dict.
+    Returns (track key to download, language code of its text), or None.
+
     Prefers manual subs in target_lang, then the video's original language
-    (manual or auto-generated from speech), then auto-translated target_lang
-    as a last resort — auto-translations are generated on-the-fly by YouTube
-    and are more likely to be rate-limited.
+    (manual, or speech-recognized: YouTube's "<lang>-orig" track first), then
+    other manual subs, then auto-translated target_lang as a last resort —
+    auto-translations are generated on-the-fly by YouTube and are more likely
+    to be rate-limited.
     """
     subs = info.get("subtitles") or {}
     auto = info.get("automatic_captions") or {}
-    original = info.get("language")
+    original = _original_language(info)
 
     if target_lang in subs:
-        return target_lang
+        return target_lang, target_lang
 
-    if original and original != target_lang:
+    if original:
         if original in subs:
-            return original
+            return original, original
+        if f"{original}-orig" in auto:
+            return f"{original}-orig", original
         if original in auto:
-            return original
+            return original, original
 
     for lang in subs:
         if not lang.startswith("live_chat"):
-            return lang
+            return lang, lang
 
     if target_lang in auto:
-        return target_lang
+        return target_lang, target_lang
 
     for lang in auto:
         if not lang.startswith("live_chat"):
-            return lang
+            return lang, lang.removesuffix("-orig")
 
     return None
+
+
+def _original_language(info: dict) -> str | None:
+    """
+    Language of the video's original audio, as a base code ("en", not "en-US").
+
+    On auto-dubbed videos info["language"] can name a dub (yt-dlp reported
+    "ar" for an English YC talk), and the plain auto-captions in that language
+    are then a machine translation. The audio format YouTube marks as original
+    (language_preference 10, "original" in format_note) is reliable, so it wins.
+    """
+    for fmt in info.get("formats") or []:
+        lang = fmt.get("language")
+        if not lang or fmt.get("acodec") in (None, "none"):
+            continue
+        if (fmt.get("language_preference") or 0) >= 10 or "original" in (fmt.get("format_note") or ""):
+            return _base_lang(lang, info)
+    reported = info.get("language")
+    return _base_lang(reported, info) if reported else None
+
+
+def _base_lang(lang: str, info: dict) -> str:
+    """Map "en-US" to "en" unless YouTube keys its captions by the full code."""
+    auto = info.get("automatic_captions") or {}
+    subs = info.get("subtitles") or {}
+    if lang in subs or lang in auto or f"{lang}-orig" in auto:
+        return lang
+    return lang.split("-")[0]
 
 
 def _download_subtitle_from_info(info: dict, video_id: str, lang: str) -> None:
