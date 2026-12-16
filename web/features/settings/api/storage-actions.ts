@@ -12,7 +12,7 @@ import {
   type SupabaseCredentials,
 } from "@/libs/backend";
 import { deleteSetting, setSetting } from "@/libs/settings";
-import { prepareSupabaseDatabase } from "@/libs/supabase/database";
+import { BLOCKED_MESSAGE, prepareSupabaseDatabase } from "@/libs/supabase/database";
 import { findPoolerUrl } from "@/libs/supabase/pooler";
 import { ensurePublicBucket } from "@/libs/supabase/storage";
 import { parseSupabaseInput } from "../lib/supabase-input";
@@ -63,7 +63,9 @@ export async function saveSupabaseSettings(
         return fail(
           found.reason === "wrong_password"
             ? "The database password is wrong. You can set a new one in Supabase: Project Settings → Database → Reset database password."
-            : "Could not find the database of this project. Check that the project is running (not paused) on supabase.com.",
+            : found.reason === "blocked"
+              ? BLOCKED_MESSAGE
+              : "Could not find the database of this project. Check that the project is running (not paused) on supabase.com.",
         );
       }
       dbUrl = found.dbUrl;

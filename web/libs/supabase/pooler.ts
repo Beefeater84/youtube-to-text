@@ -11,13 +11,20 @@ const REGIONS = [
 
 export type PoolerResult =
   | { ok: true; dbUrl: string }
-  | { ok: false; reason: "wrong_password" | "not_found" };
+  | { ok: false; reason: "wrong_password" | "blocked" | "not_found" };
 
 export function poolerUrl(host: string, ref: string, password: string): string {
   return `postgresql://postgres.${ref}:${encodeURIComponent(password)}@${host}:5432/postgres`;
 }
 
-type Probe = "ok" | "wrong_password" | "other";
+type Probe = "ok" | "wrong_password" | "blocked" | "other";
+
+/** Supabase refuses every connection for a while after many wrong passwords. */
+export function isTemporarilyBlocked(err: unknown): boolean {
+  return /ECIRCUITBREAKER|too many authentication failures/i.test(
+    err instanceof Error ? err.message : String(err),
+  );
+}
 
 async function probe(host: string, ref: string, password: string): Promise<Probe> {
   const client = new Client({
@@ -36,6 +43,7 @@ async function probe(host: string, ref: string, password: string): Promise<Probe
   } catch (err) {
     // Wrong region answers "tenant/user not found"; right region with a
     // bad password answers 28P01.
+    if (isTemporarilyBlocked(err)) return "blocked";
     return (err as { code?: string }).code === "28P01" ? "wrong_password" : "other";
   } finally {
     await client.end().catch(() => {});
@@ -59,5 +67,6 @@ export async function findPoolerUrl(ref: string, password: string): Promise<Pool
   if (results.some((r) => r.result === "wrong_password")) {
     return { ok: false, reason: "wrong_password" };
   }
+  if (results.some((r) => r.result === "blocked")) return { ok: false, reason: "blocked" };
   return { ok: false, reason: "not_found" };
 }
