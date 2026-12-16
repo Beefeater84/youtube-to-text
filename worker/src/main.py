@@ -66,6 +66,7 @@ def main() -> None:
 
     key_warning_shown = False
     backend_error: str | None = None
+    loop_error: str | None = None
 
     while not _shutting_down:
         try:
@@ -98,6 +99,7 @@ def main() -> None:
             key_warning_shown = False
 
             job = grab_next_job()
+            loop_error = None
 
             if job is None:
                 time.sleep(config.POLL_INTERVAL_S)
@@ -125,7 +127,10 @@ def main() -> None:
                 mark_job_failed(job.id, message)
 
         except Exception as e:
-            logger.error("loop error: %s", e)
+            # The same error on every poll is logged once.
+            if str(e) != loop_error:
+                logger.error("loop error: %s", e)
+                loop_error = str(e)
             time.sleep(config.POLL_INTERVAL_S)
 
     logger.info("shut down gracefully")

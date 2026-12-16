@@ -4,6 +4,10 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "pg";
 import { toPgConfig } from "./pg-config";
+import { isTemporarilyBlocked } from "./pooler";
+
+export const BLOCKED_MESSAGE =
+  "Supabase has paused connections after too many wrong passwords. Wait a few minutes and try again.";
 
 function schemaPath(): string | null {
   const candidates = [
@@ -19,8 +23,9 @@ function schemaPath(): string | null {
 export function describeDbError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   const code = (err as { code?: string } | null)?.code;
+  if (isTemporarilyBlocked(err)) return BLOCKED_MESSAGE;
   if (code === "28P01" || /password authentication failed/i.test(msg)) {
-    return "Supabase rejected the database password. Check the connection string.";
+    return "The saved database password no longer works. Type the current one under \"Change the Supabase project or its password\".";
   }
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
     return "The database host was not found. Copy the connection string again from Supabase.";

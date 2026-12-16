@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 /** Friendly fallback instead of Next's "Application error" screen. */
 export default function ErrorPage() {
   return (
@@ -7,6 +9,14 @@ export default function ErrorPage() {
       <h1 className="font-headline text-[1.6rem] font-bold">Something went wrong</h1>
       <p className="mt-3 font-body text-[0.95rem] text-ink-muted">
         The app may have just been updated. Reload the page and try again.
+      </p>
+      <p className="mt-2 font-body text-[0.95rem] text-ink-muted">
+        Still not working? If you keep transcripts in Supabase and changed its
+        password or key,{" "}
+        <Link href="/settings#storage" className="underline underline-offset-2 hover:text-ink">
+          enter the new ones in Settings
+        </Link>
+        .
       </p>
       <button
         type="button"

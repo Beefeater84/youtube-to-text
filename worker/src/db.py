@@ -35,18 +35,59 @@ class MissingApiKey(RuntimeError):
     """Raised when no OpenAI key is configured in Settings."""
 
 
+class _Cooldown:
+    """Pause between failed Supabase connections: 10s, 20s, 40s... up to 5 min.
+
+    Supabase blocks all connections to a project after too many wrong
+    passwords, so a reset password must not be retried on every poll. The
+    pause belongs to one backend: new details from Settings are tried at once.
+    """
+
+    def __init__(self) -> None:
+        self.backend: Backend | None = None
+        self.failures = 0
+        self.until = 0.0
+        self.error = ""
+
+    def check(self, backend: Backend) -> None:
+        if backend == self.backend and time.monotonic() < self.until:
+            raise psycopg.OperationalError(self.error)
+
+    def failed(self, backend: Backend, error: Exception) -> None:
+        self.failures = self.failures + 1 if backend == self.backend else 1
+        self.backend = backend
+        self.error = str(error)
+        # A wrong password will not fix itself: go straight to the longest pause.
+        rejected = "password authentication failed" in self.error or "ECIRCUITBREAKER" in self.error
+        pause = 300 if rejected else min(300, 10 * 2 ** min(self.failures - 1, 5))
+        self.until = time.monotonic() + pause
+
+    def clear(self) -> None:
+        self.__init__()
+
+
+_cooldown = _Cooldown()
+
+
 def _connect(backend: Backend) -> psycopg.Connection:
     if backend.kind == "supabase":
-        # Supabase needs TLS. The pooler may not keep prepared statements,
-        # so psycopg must not create them.
-        return psycopg.connect(
-            backend.db_url,
-            autocommit=True,
-            row_factory=dict_row,
-            prepare_threshold=None,
-            sslmode="require",
-            connect_timeout=15,
-        )
+        _cooldown.check(backend)
+        try:
+            # Supabase needs TLS. The pooler may not keep prepared statements,
+            # so psycopg must not create them.
+            conn = psycopg.connect(
+                backend.db_url,
+                autocommit=True,
+                row_factory=dict_row,
+                prepare_threshold=None,
+                sslmode="require",
+                connect_timeout=15,
+            )
+        except psycopg.OperationalError as e:
+            _cooldown.failed(backend, e)
+            raise
+        _cooldown.clear()
+        return conn
     return psycopg.connect(backend.db_url, autocommit=True, row_factory=dict_row)
 
 
